@@ -45,8 +45,8 @@ header .env {
 }
 
 .field {
-  margin-bottom: 16px;
-  flex: 1;
+  display: block;
+  margin-bottom: 18px;
 }
 
 .field label {
@@ -56,17 +56,36 @@ header .env {
   color: var(--muted);
 }
 
+/*
+  PayPal CardFields renders each field as its own <iframe>.
+  The border/padding/colors inside the iframe are controlled via the
+  SDK "style" option (see index.ejs). The wrapper div just needs to
+  give the iframe a consistent block size.
+*/
 .hosted-field {
+  width: 100%;
+  height: 44px;
   border: 1px solid var(--border);
   border-radius: 6px;
-  height: 44px;
-  padding: 0 12px;
   background: #fff;
+  overflow: hidden;
+}
+
+.hosted-field iframe {
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+  border: 0;
 }
 
 .row {
   display: flex;
   gap: 12px;
+}
+
+.row .field {
+  flex: 1;
+  min-width: 0;
 }
 
 .btn {
@@ -96,6 +115,7 @@ header .env {
   margin-top: 16px;
   font-size: 14px;
   min-height: 20px;
+  word-break: break-word;
 }
 
 .status.success { color: var(--success); }

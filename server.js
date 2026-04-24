@@ -260,8 +260,19 @@ app.get("/api/vault/payment-methods/:customerId", async (req, res) => {
 app.get("/return", (_req, res) => res.send("3DS verification complete."));
 app.get("/cancel", (_req, res) => res.send("3DS verification cancelled."));
 
-app.listen(PORT, () => {
+app.listen(PORT, "0.0.0.0", () => {
   console.log(
-    `Server listening on :${PORT} [PayPal env: ${PAYPAL_ENV}]`
+    `[boot] Server listening on 0.0.0.0:${PORT} [PayPal env: ${PAYPAL_ENV}]`
   );
+  console.log(
+    `[boot] Healthcheck available at /healthz`
+  );
+});
+
+// Fail loud if something crashes the process post-boot
+process.on("uncaughtException", (err) => {
+  console.error("[fatal] uncaughtException:", err);
+});
+process.on("unhandledRejection", (err) => {
+  console.error("[fatal] unhandledRejection:", err);
 });
