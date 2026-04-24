@@ -1,0 +1,19 @@
+{
+  "name": "paypal-vault-cards-3ds",
+  "version": "1.0.0",
+  "description": "PayPal Save Cards for Purchase Later (JS SDK) with 3D Secure - Railway deployable",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "ejs": "^3.1.10",
+    "express": "^4.21.0"
+  }
+}

@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Save Card with 3D Secure</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <!--
+    JS SDK: card-fields component only.
+    "intent=capture" is fine even for vault-only flows; PayPal ignores it
+    when only createVaultSetupToken is provided.
+  -->
+  <script
+    src="https://www.paypal.com/sdk/js?components=card-fields&client-id=<%= clientId %>&currency=USD&intent=capture"
+    data-csp-nonce="vault-3ds"
+  ></script>
+</head>
+<body>
+  <main class="card">
+    <header>
+      <h1>カードを保存する</h1>
+      <p class="env">PayPal env: <strong><%= env %></strong> / 3DS: <strong>SCA_ALWAYS</strong></p>
+    </header>
+
+    <div class="card_container">
+      <div class="field">
+        <label>カード名義</label>
+        <div id="card-holder-name" class="hosted-field"></div>
+      </div>
+      <div class="field">
+        <label>カード番号</label>
+        <div id="card-number" class="hosted-field"></div>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label>有効期限</label>
+          <div id="expiration-date" class="hosted-field"></div>
+        </div>
+        <div class="field">
+          <label>CVV</label>
+          <div id="cvv" class="hosted-field"></div>
+        </div>
+      </div>
+
+      <button id="submit" type="button" class="btn">カードを保存</button>
+
+      <p id="status" class="status"></p>
+    </div>
+  </main>
+
+  <script>
+    const statusEl = document.getElementById("status");
+    const submitBtn = document.getElementById("submit");
+
+    function setStatus(msg, kind = "info") {
+      statusEl.textContent = msg;
+      statusEl.className = "status " + kind;
+    }
+
+    if (!window.paypal || !window.paypal.CardFields) {
+      setStatus("PayPal SDK が読み込めませんでした。", "error");
+    } else {
+      const cardFields = paypal.CardFields({
+        // Step 1: ask the server for a setup token (3DS contingency baked in)
+        createVaultSetupToken: async () => {
+          setStatus("Setup token を生成中...");
+          const res = await fetch("/api/vault/setup-token", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            // To attach to an existing customer, send { customerId: "..." } here
+            body: JSON.stringify({}),
+          });
+          if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.message || "setup-token failed");
+          }
+          const { id } = await res.json();
+          return id;
+        },
+
+        // Step 2: SDK has finished hosted-field capture + 3DS modal
+        onApprove: async (data) => {
+          // 3DS result hints
+          //   data.liabilityShift can be: POSSIBLE | NO | UNKNOWN | YES
+          //   When liabilityShift === "POSSIBLE" or "YES", the issuer accepted
+          //   the SCA challenge and liability shifts to them.
+          console.log("onApprove payload:", data);
+
+          if (data.liabilityShift && data.liabilityShift !== "POSSIBLE" && data.liabilityShift !== "YES") {
+            // You may want to *not* save the card in this case, or warn the user.
+            console.warn("3DS liability did not shift:", data.liabilityShift);
+          }
+
+          setStatus("カード情報をサーバーに保存中...");
+          const res = await fetch("/api/vault/payment-token", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ vaultSetupToken: data.vaultSetupToken }),
+          });
+          const json = await res.json();
+          if (!res.ok || !json.ok) {
+            throw new Error(json.error || "payment-token exchange failed");
+          }
+
+          const brand = json.card?.brand || "Card";
+          const last4 = json.card?.last4 || "????";
+          setStatus(
+            `保存しました: ${brand} •••• ${last4} (customer: ${json.customerId})`,
+            "success"
+          );
+        },
+
+        onCancel: () => {
+          setStatus("3D Secure 認証がキャンセルされました。", "warn");
+        },
+
+        onError: (err) => {
+          console.error("CardFields error:", err);
+          setStatus("エラーが発生しました: " + (err?.message || err), "error");
+        },
+      });
+
+      if (cardFields.isEligible()) {
+        cardFields.NameField().render("#card-holder-name");
+        cardFields.NumberField().render("#card-number");
+        cardFields.ExpiryField().render("#expiration-date");
+        cardFields.CVVField().render("#cvv");
+      } else {
+        setStatus("このアカウントではカード保存が利用できません。", "error");
+        submitBtn.disabled = true;
+      }
+
+      submitBtn.addEventListener("click", async () => {
+        submitBtn.disabled = true;
+        setStatus("送信中...");
+        try {
+          await cardFields.submit();
+          // Success messaging happens in onApprove
+        } catch (err) {
+          console.error(err);
+          setStatus("送信失敗: " + (err?.message || err), "error");
+        } finally {
+          submitBtn.disabled = false;
+        }
+      });
+    }
+  </script>
+</body>
+</html>
