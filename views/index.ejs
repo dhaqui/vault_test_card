@@ -45,16 +45,132 @@
       <button id="submit" type="button" class="btn">カードを保存</button>
 
       <p id="status" class="status"></p>
+
+      <!-- 3DS result panel: hidden until we have something to show -->
+      <section id="threeds-panel" class="threeds-panel" hidden>
+        <h2>3D Secure 結果</h2>
+
+        <div class="badge-row">
+          <span class="badge-label">Liability Shift</span>
+          <span id="ts-liability" class="badge">—</span>
+        </div>
+
+        <dl class="kv">
+          <dt>Enrollment Status</dt>
+          <dd><span id="ts-enrollment" class="badge small">—</span> <span id="ts-enrollment-desc" class="muted"></span></dd>
+
+          <dt>Authentication Status</dt>
+          <dd><span id="ts-authstatus" class="badge small">—</span> <span id="ts-authstatus-desc" class="muted"></span></dd>
+
+          <dt>Authentication Flow</dt>
+          <dd id="ts-flow" class="muted">—</dd>
+
+          <dt>Authentication ID</dt>
+          <dd id="ts-authid" class="mono">—</dd>
+
+          <dt>ACS Transaction ID</dt>
+          <dd id="ts-acsid" class="mono">—</dd>
+        </dl>
+
+        <details class="raw">
+          <summary>Raw payload を表示</summary>
+          <pre id="ts-raw"></pre>
+        </details>
+      </section>
     </div>
   </main>
 
   <script>
     const statusEl = document.getElementById("status");
     const submitBtn = document.getElementById("submit");
+    const panelEl = document.getElementById("threeds-panel");
 
     function setStatus(msg, kind = "info") {
       statusEl.textContent = msg;
       statusEl.className = "status " + kind;
+    }
+
+    // ----- 3DS code → human description maps -----
+    // EMVCo 3DS spec values returned by PayPal in `authentication_result`.
+    const ENROLLMENT = {
+      Y: "Enrolled — 認証可能",
+      N: "Not enrolled — 認証不要",
+      U: "Unavailable — 状況不明（イシュア応答なし）",
+      B: "Bypassed — スキップされた",
+    };
+    const AUTH_STATUS = {
+      Y: "Authenticated — 認証成功",
+      N: "Not authenticated — 認証失敗",
+      U: "Unavailable — 認証実施できず",
+      A: "Attempted — 認証試行のみ（liability shift あり）",
+      C: "Challenge required — 追加チャレンジが必要",
+      R: "Rejected — イシュア拒否",
+      I: "Informational only",
+    };
+    const LIABILITY = {
+      YES: { label: "YES", kind: "success", desc: "イシュアに責任移転" },
+      POSSIBLE: { label: "POSSIBLE", kind: "success", desc: "条件次第でイシュア責任" },
+      NO: { label: "NO", kind: "error", desc: "加盟店側が責任を負う" },
+      UNKNOWN: { label: "UNKNOWN", kind: "warn", desc: "判定不能" },
+    };
+
+    function setBadge(el, text, kind) {
+      el.textContent = text || "—";
+      el.className = "badge" + (el.classList.contains("small") ? " small" : "") +
+        (kind ? " " + kind : "");
+    }
+
+    function render3DS({ approveData, authResult }) {
+      // 1) Liability shift — prefer server-side `authentication_result.liability_shift`,
+      //    fall back to the client-side `data.liabilityShift` from onApprove.
+      const liabilityCode =
+        authResult?.liability_shift || approveData?.liabilityShift || "UNKNOWN";
+      const lib = LIABILITY[liabilityCode] || { label: liabilityCode, kind: "warn", desc: "" };
+      const libEl = document.getElementById("ts-liability");
+      setBadge(libEl, lib.label + (lib.desc ? " — " + lib.desc : ""), lib.kind);
+
+      // 2) Enrollment + auth status
+      const tds = authResult?.three_d_secure || {};
+
+      const enrollmentCode = tds.enrollment_status || "—";
+      setBadge(
+        document.getElementById("ts-enrollment"),
+        enrollmentCode,
+        enrollmentCode === "Y" ? "success" :
+        enrollmentCode === "N" ? "muted-badge" :
+        enrollmentCode === "U" ? "warn" : ""
+      );
+      document.getElementById("ts-enrollment-desc").textContent =
+        ENROLLMENT[enrollmentCode] || "";
+
+      const authStatusCode = tds.authentication_status || "—";
+      setBadge(
+        document.getElementById("ts-authstatus"),
+        authStatusCode,
+        authStatusCode === "Y" ? "success" :
+        authStatusCode === "A" ? "success" :
+        authStatusCode === "N" || authStatusCode === "R" ? "error" :
+        authStatusCode === "U" || authStatusCode === "C" ? "warn" : ""
+      );
+      document.getElementById("ts-authstatus-desc").textContent =
+        AUTH_STATUS[authStatusCode] || "";
+
+      // 3) Flow + IDs (mostly useful for support investigations)
+      document.getElementById("ts-flow").textContent =
+        tds.authentication_flow || "—";
+      document.getElementById("ts-authid").textContent =
+        tds.authentication_id || "—";
+      document.getElementById("ts-acsid").textContent =
+        tds.acs_transaction_id || "—";
+
+      // 4) Raw payload — include both onApprove data and the server-side authResult
+      document.getElementById("ts-raw").textContent = JSON.stringify(
+        { onApprove: approveData, authentication_result: authResult },
+        null,
+        2
+      );
+
+      panelEl.hidden = false;
     }
 
     if (!window.paypal || !window.paypal.CardFields) {
@@ -92,16 +208,9 @@
 
         // Step 2: SDK has finished hosted-field capture + 3DS modal
         onApprove: async (data) => {
-          // 3DS result hints
+          // 3DS result hints from the SDK (client-side echo)
           //   data.liabilityShift can be: POSSIBLE | NO | UNKNOWN | YES
-          //   When liabilityShift === "POSSIBLE" or "YES", the issuer accepted
-          //   the SCA challenge and liability shifts to them.
           console.log("onApprove payload:", data);
-
-          if (data.liabilityShift && data.liabilityShift !== "POSSIBLE" && data.liabilityShift !== "YES") {
-            // You may want to *not* save the card in this case, or warn the user.
-            console.warn("3DS liability did not shift:", data.liabilityShift);
-          }
 
           setStatus("カード情報をサーバーに保存中...");
           const res = await fetch("/api/vault/payment-token", {
@@ -120,6 +229,13 @@
             `保存しました: ${brand} •••• ${last4} (customer: ${json.customerId})`,
             "success"
           );
+
+          // Render the detailed 3DS panel using both the client onApprove echo
+          // and the authoritative server-side authentication_result.
+          render3DS({
+            approveData: data,
+            authResult: json.authenticationResult,
+          });
         },
 
         onCancel: () => {

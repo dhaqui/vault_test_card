@@ -198,6 +198,9 @@ app.post("/api/vault/payment-token", async (req, res) => {
     const paymentMethodToken = data.id;
     const customerId = data.customer?.id;
     const card = data.payment_source?.card;
+    // 3DS / SCA results live here. Fields are optional — only present when the
+    // issuer / scheme actually returned something for them.
+    const authResult = card?.authentication_result || null;
 
     await savePaymentMethod({ paymentMethodToken, customerId, card });
 
@@ -209,6 +212,18 @@ app.post("/api/vault/payment-token", async (req, res) => {
       card: card
         ? { brand: card.brand, last4: card.last_digits }
         : null,
+      // 3DS / SCA outcome from the server-side exchange. The shape:
+      //   {
+      //     liability_shift: "POSSIBLE" | "NO" | "UNKNOWN" | "YES",
+      //     three_d_secure: {
+      //       enrollment_status: "Y" | "N" | "U" | "B" | ...,
+      //       authentication_status: "Y" | "N" | "U" | "A" | "C" | "R" | ...,
+      //       authentication_flow?: "FRICTIONLESS" | "CHALLENGE",
+      //       acs_transaction_id?: "...",
+      //       authentication_id?: "...",
+      //     }
+      //   }
+      authenticationResult: authResult,
     });
   } catch (err) {
     console.error(err);
